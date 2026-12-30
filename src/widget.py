@@ -337,7 +337,8 @@ class Widget:
             self.set_status("listen", "Listening · typing live")
         elif event == "preview" and self.state in ("listen", "finish"):
             self.show_text(value)
-            self.pending_text = (time.monotonic() + 0.18, self.one_line(value))
+            deadline = self.pending_text[0] if self.pending_text else time.monotonic() + 0.18
+            self.pending_text = (deadline, self.one_line(value))
         elif event == "result":
             self.pending_text = None
             self.last = self.one_line(value)
@@ -377,7 +378,7 @@ class Widget:
             shared += 1
         removed = self.typed[shared:]
         # Backspace behavior differs for combining characters and joined clusters.
-        if any(ord(char) > 0xFFFF or unicodedata.category(char)[0] in "MC" for char in removed):
+        if any(ord(char) > 0xFFFF or (char != "\u200c" and unicodedata.category(char)[0] in "MC") for char in removed):
             self.delivery_blocked = True
             return
         if windows.type_text(text[shared:], erase=len(removed)):
