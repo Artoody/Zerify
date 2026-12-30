@@ -108,7 +108,12 @@ function preview() {
     return transcript([...committed, ...draft]);
 }
 
+let level = 0;
 function push(x) {
+    let power = 0;
+    for (const sample of x) power += sample * sample;
+    level = Math.min(1, Math.sqrt(power / x.length) * 10);
+
     if (mixed && recent) {
         if (recent.length < 1500) recent.push(x.slice());
         else recent = null;

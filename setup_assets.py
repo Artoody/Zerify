@@ -31,20 +31,6 @@ def git_blob_id(data):
 
 
 def setup():
-    for pair, digest in {
-        "fa_en": "ee79b584708fefff1cf61181fcb89b9c207b3bfeb2287c5610c3399dd034074c",
-        "en_fa": "9960466e7c3ea1732ef8a2260e8f25581498e9b4c3319b442ee1ea8ba0264466",
-    }.items():
-        name = f"translate-{pair}-1_5"
-        folder = ROOT / "TinyASR/translate"
-        if all((folder / name / file).is_file() for file in ("model/model.bin", "model/shared_vocabulary.txt", "sentencepiece.model")):
-            continue
-        with urlopen(f"https://argos-net.com/v1/{name}.argosmodel", timeout=120) as response:
-            data = response.read()
-        if sha256(data).hexdigest() != digest:
-            raise RuntimeError(f"Unexpected translation model: {name}")
-        with ZipFile(BytesIO(data)) as archive:
-            archive.extractall(folder, [file for file in archive.namelist() if "stanza/" not in file])
     for name, expected in ASSETS.items():
         path = ROOT / "TinyASR" / name
         if path.is_file() and git_blob_id(path.read_bytes()) == expected:

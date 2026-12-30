@@ -101,6 +101,7 @@ class InputGuard:
     shortcut = None
     interrupted = False
     available = False
+    capture = None
 
     def __init__(self):
         self.claimed = set()
@@ -144,6 +145,16 @@ class InputGuard:
             if code >= 0:
                 key = HookKey.from_address(data)
                 if key.extra != OWN_INPUT:
+                    if self.capture is not None and message in (0x100,0x104):
+                        name = next((name for name,vk in KEYS.items() if vk==key.key),None)
+                        modifiers = sum(bit for _,bit,keys in MODIFIER_OPTIONS if any(held(k) for k in keys))
+                        if key.key==27 or (name and modifiers):
+                            events = self.capture
+                            self.capture = None
+                            self.claimed.add(key.key)
+                            if events is not None:
+                                events.put(("capture",None if key.key==27 else Shortcut(modifiers,name)))
+                            return 1
                     if key.key in self.claimed:
                         if message in (0x101, 0x105):
                             self.claimed.discard(key.key)

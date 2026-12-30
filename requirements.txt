@@ -1,6 +1,3 @@
 playwright==1.63.0
 pyinstaller==6.22.3
-pystray==0.19.5
-Pillow
-sentencepiece==0.2.3
-ctranslate2==4.9.5
+PySide6-Essentials==6.12.1

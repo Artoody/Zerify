@@ -7,18 +7,16 @@ from setup_assets import ASSETS, setup
 
 def build():
     if sys.platform != "win32":
-        raise SystemExit("Build GoftType.exe on Windows.")
+        raise SystemExit("Build Zerify.exe on Windows.")
     setup()
     root = Path(__file__).resolve().parent
-    data = [(root / "src" / file, ".") for file in ("engine.html", "engine.js", "pcm.js", "gofttype.png")]
+    data = [(root / "src" / file, ".") for file in ("engine.html", "engine.js", "pcm.js", "zerify.png")]
     data.extend((root / "TinyASR" / file, str(Path("TinyASR", file).parent)) for file in ASSETS)
-    data.append((root / "TinyASR/translate", "TinyASR/translate"))
     command = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed",
-        "--hidden-import", "pystray._win32", "--collect-binaries", "ctranslate2",
         "--exclude-module", "torch", "--exclude-module", "transformers", "--exclude-module", "tensorflow",
         "--exclude-module", "matplotlib", "--exclude-module", "scipy", "--exclude-module", "pandas",
-        "--name", "GoftType", "--icon", str(root / "assets/gofttype.ico"),
+        "--name", "Zerify", "--icon", str(root / "assets/zerify.ico"),
         "--distpath", str(root / "dist"), "--workpath", str(root / ".build/work"),
         "--specpath", str(root / ".build"),
     ]
