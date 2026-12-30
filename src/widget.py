@@ -13,6 +13,9 @@ import sys
 import unicodedata
 
 import windows
+import pystray
+from PIL import Image
+from translate import translate
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE if getattr(sys, "frozen", False) else HERE.parent
@@ -27,7 +30,7 @@ STATIC = {
 for directory, names, kind in [
     ("web", ["index.html"], "text/html"),
     ("web", ["tinyasr.wasm", "tinyasr-relaxed.wasm", "tinyasr-mt.wasm", "tinyasr-mt-relaxed.wasm"], "application/wasm"),
-    ("models", ["fa.tzf.gz", "silero_vad.onnx.gz", "tinypar.tpar.gz"], "application/octet-stream"),
+    ("models", ["en-ru-uk.tzf.gz", "fa.tzf.gz", "silero_vad.onnx.gz", "tinypar.tpar.gz"], "application/octet-stream"),
 ]:
     for name in names:
         asset = f"TinyASR/{directory}/{name}"
@@ -42,10 +45,10 @@ def load_shortcut():
         return windows.Shortcut()
 
 
-def save_shortcut(shortcut):
+def save_shortcut(shortcut, mode, output):
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
     temporary = SETTINGS.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"modifiers": shortcut.modifiers, "key": shortcut.name}), encoding="utf-8")
+    temporary.write_text(json.dumps({"modifiers": shortcut.modifiers, "key": shortcut.name, "mode":mode, "output":output}), encoding="utf-8")
     temporary.replace(SETTINGS)
 
 
@@ -94,7 +97,6 @@ def engine(commands, events):
                 page.context.grant_permissions(["microphone"], origin=url)
                 page.goto(url, wait_until="load")
                 page.evaluate("boot()")
-                events.put(("ready", None))
                 active = False
                 previous = ""
                 while True:
@@ -118,14 +120,31 @@ def engine(commands, events):
                     if command == "exit":
                         break
                     try:
-                        if command == "listen":
+                        if isinstance(command, tuple):
+                            mode, output = command
+                            page.evaluate("selectModel", mode)
+                            events.put(("ready", None))
+                        elif command == "listen":
                             page.evaluate("listen()")
                             active = True
                             previous = ""
                             events.put(("listening", None))
                         elif command == "finish" and active:
                             active = False
-                            events.put(("result", page.evaluate("finish()")))
+                            original = page.evaluate("finish()")
+                            if output != "Off" and original:
+                                events.put(("translating", original))
+                                try:
+                                    translated = translate(ASSETS, original, output)
+                                    if not translated:
+                                        raise ValueError("No translation")
+                                except Exception as error:
+                                    report(error)
+                                    events.put(("error", "Translation failed · copy original"))
+                                    continue
+                                events.put(("result", translated))
+                            else:
+                                events.put(("result", original))
                     except Exception as error:
                         report(error)
                         events.put(("error", "Could not read the microphone" if command == "listen" else "Recognition failed · try again"))
@@ -167,44 +186,123 @@ class Widget:
             self.root.iconphoto(True, self.logo)
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
-        self.root.configure(bg="#46535b")
-        self.root.geometry(f"340x95+{max(0, self.root.winfo_screenwidth() - 365)}+45")
-        panel = tk.Frame(self.root, bg="#172126", padx=12, pady=8)
-        panel.pack(fill="both", expand=True, padx=1, pady=1)
-        bar = tk.Frame(panel, bg="#172126")
+        try:
+            prefs = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            prefs = {}
+        self.mode = prefs.get("mode", "Persian")
+        self.output = prefs.get("output", "Off")
+        self.original = ""
+        self.hidden = False
+        self.root.configure(bg="#14191e")
+        width = min(390, self.root.winfo_screenwidth()-24)
+        self.root.geometry(f"{width}x164+{max(0,self.root.winfo_screenwidth()-width-24)}+40")
+        self.panel = panel = tk.Frame(self.root, bg="#14191e", padx=16, pady=12)
+        panel.pack(fill="both", expand=True)
+        bar = tk.Frame(panel, bg="#14191e")
         bar.pack(fill="x")
-        self.dot = tk.Label(bar, text="●", bg="#172126", font=("Segoe UI", 10))
+        self.small_logo = self.logo.subsample(3)
+        title = tk.Label(bar, text="  GoftType", image=self.small_logo, compound="left",
+                         font=("Segoe UI", 11, "bold"), bg="#14191e", fg="#f0f4f7")
+        title.pack(side="left")
+        def action(parent, label, fn, size=9):
+            button = tk.Button(parent, text=label, command=fn, relief="flat", borderwidth=0,
+                               bg="#14191e", fg="#b4c0c7", activeforeground="white",
+                               activebackground="#324048", font=("Segoe UI",size), cursor="hand2",
+                               padx=7, pady=2, takefocus=False, disabledforeground="#64747c")
+            button.bind("<Enter>", lambda _: button.configure(bg="#28333c"))
+            button.bind("<Leave>", lambda _: button.configure(bg="#14191e"))
+            button.pack(side="right")
+            return button
+        action(bar, "—", self.hide, 12)
+        action(bar, "Settings", self.open_preferences)
+        self.copy = action(bar, "Copy", self.copy_last)
+        self.copy.configure(state="disabled")
+        self.middle = tk.Frame(panel, bg="#14191e")
+        self.middle.pack(fill="x", pady=(9,8))
+        self.dot = tk.Label(self.middle, text="●", font=("Segoe UI",10), bg="#14191e")
         self.dot.pack(side="left")
-        title = tk.Label(bar, text="گفت‌تایپ", bg="#172126", fg="#edf4f7", font=("Segoe UI", 10, "bold"))
-        if hasattr(self, "logo"):
-            self.small_logo = self.logo.subsample(max(1, self.logo.width() // 20))
-            title.configure(image=self.small_logo, compound="left", padx=4)
-        title.pack(side="left", padx=(7, 0))
-        tk.Button(bar, text="×", command=self.close, borderwidth=0, bg="#172126", fg="#b9c9d0",
-                  activebackground="#29373e", activeforeground="white", font=("Segoe UI", 13),
-                  padx=5, pady=0, takefocus=False).pack(side="right")
-        tk.Button(bar, text="Shortcut", command=self.open_preferences, borderwidth=0, bg="#29373e",
-                  fg="#edf4f7", activebackground="#46535b", activeforeground="white",
-                  font=("Segoe UI", 9), padx=6, takefocus=False).pack(side="right", padx=(0, 6))
-        self.copy = tk.Button(bar, text="Copy", command=self.copy_last, borderwidth=0,
-                              bg="#29373e", fg="#edf4f7", disabledforeground="#76868d",
-                              activebackground="#46535b", activeforeground="white",
-                              font=("Segoe UI", 9), padx=6, takefocus=False, state="disabled")
-        self.copy.pack(side="right", padx=(0, 6))
-        self.status = tk.Label(panel, anchor="w", bg="#172126", font=("Segoe UI", 10))
-        self.status.pack(fill="x")
-        self.preview = tk.Label(panel, anchor="e", bg="#172126", fg="#dae7eb", font=("Segoe UI", 10))
-        self.preview.pack(fill="x")
-        for handle in (bar, title, self.dot):
+        self.status = tk.Label(self.middle, anchor="w", bg="#14191e", font=("Segoe UI",10,"bold"))
+        self.status.pack(side="left",padx=(5,0))
+        self.preview = tk.Label(panel, anchor="e", justify="right", bg="#14191e", fg="#ecf1f3",
+                                font=("Segoe UI",11), wraplength=width-36)
+        self.footer = tk.Frame(panel,bg="#222a31",padx=3,pady=3)
+        self.footer.pack(fill="x",side="bottom")
+        self.options = {}
+        for choice in ("Persian","English","Mixed"):
+            option = tk.Button(self.footer,text=choice,command=lambda name=choice:self.choose(name),
+                               font=("Segoe UI",9,"bold"), relief="flat",bd=0,pady=5,
+                               activebackground="#b5fbe1",activeforeground="#10231e",cursor="hand2")
+            option.pack(side="left",expand=True,fill="x")
+            self.options[choice] = option
+        self.translate_button = tk.Button(self.footer,command=self.cycle_output,relief="flat",bd=0,
+                                        bg="#222a31",fg="#9fe7d2",activebackground="#36464e",
+                                        activeforeground="white",font=("Segoe UI",9),cursor="hand2",pady=5)
+        self.translate_button.pack(side="right",expand=True,fill="x")
+        for handle in (bar,title,self.dot,self.status):
             handle.bind("<ButtonPress-1>", self.grab_position)
             handle.bind("<B1-Motion>", self.drag)
-        self.set_status("warm", "Loading Persian model…")
+        self.choose(self.mode)
         self.root.update_idletasks()
         self.window = windows.keep_focus(self.root)
+        self.show_text("")
+        self.root.bind("<Configure>", self.round_window)
+        self.round_window()
+        def menu_item(text, event, default=False):
+            return pystray.MenuItem(text,lambda icon,item:self.events.put((event,None)),default=default)
+        menu = pystray.Menu(menu_item("Show GoftType","show",True),menu_item("Hide widget","hide"),
+                            menu_item("Settings","preferences"),menu_item("Copy original","original"),
+                            pystray.Menu.SEPARATOR,menu_item("Quit GoftType","quit"))
+        self.tray = pystray.Icon("GoftType",Image.open(HERE/"gofttype.png"),TITLE,menu)
+        threading.Thread(target=self.tray.run,daemon=True).start()
         threading.Thread(target=windows.listen_hotkey, args=(self.shortcuts, self.events, self.guard), daemon=True).start()
         self.shortcuts.put(load_shortcut())
         threading.Thread(target=engine, args=(self.commands, self.events), daemon=True).start()
         self.root.after(16, self.poll)
+
+    def round_window(self, event=None):
+        if event and event.widget != self.root:
+            return
+        size = (self.window, self.root.winfo_width(), self.root.winfo_height())
+        if size == getattr(self, "_rounded_size", None):
+            return
+        self._rounded_size = size
+        gdi = ctypes.windll.gdi32
+        gdi.CreateRoundRectRgn.restype = ctypes.c_void_p
+        rect = gdi.CreateRoundRectRgn(0,0,self.root.winfo_width()+1,self.root.winfo_height()+1,34,34)
+        if rect:
+            windows.user.SetWindowRgn(ctypes.c_void_p(self.window),ctypes.c_void_p(rect),True)
+
+    def choose(self, mode):
+        if self.state in ("listen","finish"):
+            return
+        self.mode = mode if mode in self.options else "Persian"
+        for name, button in self.options.items():
+            active = name == self.mode
+            button.configure(bg="#8ce7c6" if active else "#222a31",fg="#10231e" if active else "#b9c5cc")
+        self.translate_button.configure(text={"Off":"Translate","English":"→ EN","Persian":"→ FA"}[self.output])
+        self.engine_ready = False
+        self.set_status("warm","Loading "+self.mode+"…")
+        self.commands.put((self.mode,self.output))
+        if self.shortcut:
+            save_shortcut(self.shortcut,self.mode,self.output)
+
+    def cycle_output(self):
+        if self.state not in ("listen","finish"):
+            self.output = {"Off":"English","English":"Persian","Persian":"Off"}[self.output]
+            self.choose(self.mode)
+
+    def hide(self):
+        self.close_preferences()
+        self.hidden = True
+        self.root.withdraw()
+
+    def reveal(self):
+        self.hidden = False
+        self.root.deiconify()
+        self.root.lift()
+        self.window = windows.keep_focus(self.root)
+        self.round_window()
 
     def grab_position(self, event):
         self.drag_origin = event.x_root - self.root.winfo_x(), event.y_root - self.root.winfo_y()
@@ -263,6 +361,9 @@ class Widget:
 
         self.apply_button = ttk.Button(dialog, text="Save shortcut", command=apply_shortcut)
         self.apply_button.pack(anchor="e")
+        tk.Label(dialog,text="Translate cycles through English, Persian and Off.\nTranslation is local and runs on release.",
+                 justify="left",**label).pack(anchor="w",pady=12)
+        ttk.Button(dialog,text="Quit GoftType",command=self.close).pack(anchor="w")
         dialog.protocol("WM_DELETE_WINDOW", self.close_preferences)
         dialog.bind("<Escape>", lambda _: self.close_preferences())
         dialog.lift()
@@ -287,6 +388,7 @@ class Widget:
         self.closing = True
         self.close_preferences()
         self.guard.disarm()
+        self.tray.stop()
         self.root.withdraw()
         self.shortcuts.put(None)
         self.commands.put("exit")
@@ -298,7 +400,22 @@ class Widget:
             self.root.destroy()
         if self.closing:
             return
-        if event == "shortcut_error":
+        if event == "show":
+            self.reveal()
+        elif event == "hide":
+            self.hide()
+        elif event == "quit":
+            self.close()
+        elif event == "preferences":
+            self.reveal()
+            self.open_preferences()
+        elif event == "original" and self.original:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.original)
+        elif event == "translating":
+            self.original = value
+            self.set_status("finish","Translating to "+self.output+"…")
+        elif event == "shortcut_error":
             if self.preferences:
                 self.shortcut_message.configure(text=value)
                 self.apply_button.configure(state="normal")
@@ -308,7 +425,7 @@ class Widget:
             self.shortcut = value
             if self.preferences:
                 try:
-                    save_shortcut(value)
+                    save_shortcut(value, self.mode, self.output)
                 except OSError as error:
                     report(error)
                     self.shortcut_message.configure(text="Active now · could not save")
@@ -330,7 +447,7 @@ class Widget:
             self.typed = ""
             self.pending_text = None
             self.delivery_blocked = not self.guard.arm(shortcut)
-            self.preview.configure(text="")
+            self.show_text("")
             self.set_status("listen", "Opening microphone…")
             self.commands.put("listen")
         elif event == "listening" and self.state == "listen":
@@ -338,10 +455,13 @@ class Widget:
         elif event == "preview" and self.state in ("listen", "finish"):
             self.show_text(value)
             deadline = self.pending_text[0] if self.pending_text else time.monotonic() + 0.18
-            self.pending_text = (deadline, self.one_line(value))
+            if self.output == "Off":
+                self.pending_text = (deadline, self.one_line(value))
         elif event == "result":
             self.pending_text = None
             self.last = self.one_line(value)
+            if self.output == "Off":
+                self.original = self.last
             self.copy.configure(state="normal" if self.last else "disabled")
             self.show_text(self.last)
             self.update_target(self.last)
@@ -388,7 +508,14 @@ class Widget:
 
     def show_text(self, text):
         text = " ".join(text.splitlines())
-        self.preview.configure(text="…" + text[-39:] if len(text) > 40 else text)
+        if text:
+            self.preview.configure(text="…" + text[-64:] if len(text)>65 else text,
+                                   anchor="w" if self.mode=="English" else "e")
+            self.preview.pack(fill="x",pady=(0,8))
+        else:
+            self.preview.pack_forget()
+        self.root.update_idletasks()
+        self.root.geometry(f"{self.root.winfo_width()}x{self.panel.winfo_reqheight()+4}")
 
     def poll(self):
         try:

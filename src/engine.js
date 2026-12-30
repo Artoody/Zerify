@@ -1,7 +1,23 @@
 // The unmodified recognition Worker is loaded from the pinned TinyASR demo.
 let worker, capture, committed = [], draft = [], fault = "";
 let onResponse;
-const model = "fa.tzf";
+let model = "fa.tzf";
+const loaded = new Set();
+async function selectModel(mode) {
+    // Persian v2 supports English code switching in the same sentence.
+    const file = mode === "English" ? "en-ru-uk.tzf" : "fa.tzf";
+    mixed = mode === "Mixed";
+    if (mixed && !loaded.has("en-ru-uk.tzf")) {
+        await selectModel("English");
+        mixed = true;
+    }
+    if (!loaded.has(file)) {
+        const buf = await bytes('/TinyASR/models/' + file + '.gz', true);
+        await request({type:"model", file, buf}, "loaded", [buf]);
+        loaded.add(file);
+    }
+    model = file;
+}
 
 async function bytes(url, gzip = false) {
     const response = await fetch(url);
@@ -60,6 +76,7 @@ async function boot() {
     ]);
     await request({ type: "init", wasm: main, mt, vad, para, threads, helper: script("helper-src") }, "ready");
     await request({ type: "model", file: model, buf }, "loaded", [buf]);
+    loaded.add(model);
 }
 
 function applyEvents({ reset, ev }) {
@@ -92,14 +109,21 @@ function preview() {
 }
 
 function push(x) {
+    if (mixed && recent) {
+        if (recent.length < 1500) recent.push(x.slice());
+        else recent = null;
+    }
     worker.postMessage({ type: "audio", x }, [x.buffer]);
 }
 
+let mixed = false;
+let recent = [];
 function startSession() {
+    recent = [];
     committed = [];
     draft = [];
     fault = "";
-    worker.postMessage({ type: "start", file: model, lang: "fa" });
+    worker.postMessage({ type: "start", file: model, lang: model === "en-ru-uk.tzf" ? "en" : "fa" });
 }
 
 async function listen() {
@@ -142,5 +166,18 @@ async function finish() {
     }
     await request({ type: "stop" }, "stopped");
     if (fault) throw new Error(fault);
-    return transcript(committed);
+    const first = transcript(committed);
+    // Re-decode short English-only utterances in mixed mode with the English pack.
+    if (mixed && recent?.length && /[a-z]/i.test(first) && !/[آ-ی]/.test(first)) {
+        const chunks = recent;
+        recent = [];
+        committed = [];
+        draft = [];
+        worker.postMessage({type:"start",file:"en-ru-uk.tzf",lang:"en"});
+        for (const x of chunks) worker.postMessage({type:"audio",x},[x.buffer]);
+        await request({type:"stop"},"stopped");
+        return transcript(committed) || first;
+    }
+    recent = [];
+    return first;
 }
